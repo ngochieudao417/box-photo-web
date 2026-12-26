@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Admin - Quản lý Box & Nhận ảnh</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>🏠 Quản lý Box (Chủ nhà)</h1>
+        <span class="badge info" id="liveBadge">Tự động cập nhật</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-egg btn-sm" id="easterEggBtn" type="button">😈 easter egg muahehehe: TẮT</button>
+        <button class="btn btn-sigma btn-sm" id="sigmaWorfBtn" type="button">🐺 sigma worf: TẮT</button>
+        <a class="btn btn-outline btn-sm" href="/" target="_blank">Xem trang gửi ảnh ↗</a>
+        <a class="btn btn-success btn-sm" id="zipBtn" href="/api/download-zip">⬇ Tải tất cả (.ZIP)</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Share link & folder info -->
+    <section class="card">
+      <h2>🔗 Link gửi cho bên kia</h2>
+      <div class="share-box">
+        <span class="share-url" id="shareUrl">Đang kiểm tra link...</span>
+        <button class="btn btn-primary btn-sm" id="copyShareBtn" type="button">📋 Copy link gửi ảnh</button>
+      </div>
+      <div style="margin-top:10px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:4px">
+        <div>📁 Ảnh tự động lưu thẳng vào máy bạn tại: <span class="mono" id="uploadsDir">...</span></div>
+        <div id="ngrokHint" style="display:none;color:var(--warning)">
+          ⚠️ Chưa thấy ngrok đang chạy. Chạy <code>./start.sh</code> để mở link public cho bên kia truy cập từ điện thoại.
+        </div>
+      </div>
+    </section>
+
+    <!-- Create boxes -->
+    <section class="card">
+      <h2>➕ Tạo danh sách Box</h2>
+      <div style="margin-bottom:14px">
+        <form id="rangeForm" class="form-row">
+          <div class="field" style="width:110px">
+            <label for="prefixInput">Tiền tố</label>
+            <input id="prefixInput" type="text" value="A" placeholder="vd: A" />
+          </div>
+          <div class="field" style="width:95px">
+            <label for="startInput">Từ số</label>
+            <input id="startInput" type="number" value="1" min="0" max="99999" required />
+          </div>
+          <div class="field" style="width:95px">
+            <label for="endInput">Đến số</label>
+            <input id="endInput" type="number" value="10" min="0" max="99999" required />
+          </div>
+          <div class="field" style="width:110px">
+            <label for="suffixInput">Hậu tố (tùy chọn)</label>
+            <input id="suffixInput" type="text" value="" placeholder="vd: -HN" />
+          </div>
+          <div class="field" style="justify-content:center;padding-bottom:8px">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:var(--text)">
+              <input id="padInput" type="checkbox" /> Đệm số 0 (A01)
+            </label>
+          </div>
+          <button class="btn btn-primary" type="submit">Tạo loạt box</button>
+        </form>
+        <div id="rangePreview" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
+      </div>
+
+      <details>
+        <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--primary)">
+          Hoặc nhập / dán danh sách tên box thủ công
+        </summary>
+        <form id="listForm" style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
+          <div class="field">
+            <label for="manualInput">Mỗi box 1 dòng hoặc ngăn cách bằng dấu phẩy</label>
+            <textarea id="manualInput" placeholder="Ví dụ:&#10;B1, B2, B3&#10;BOX-VIP"></textarea>
+          </div>
+          <div>
+            <button class="btn btn-outline" type="submit">Thêm danh sách này</button>
+          </div>
+        </form>
+      </details>
+    </section>
+
+    <!-- Progress + filters -->
+    <section class="card">
+      <div class="progress-meta">
+        <strong id="progressText">Đang tải...</strong>
+        <span id="progressPercent">0%</span>
+      </div>
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+    </section>
+
+    <div class="toolbar">
+      <input id="searchInput" class="search-input" type="search" placeholder="Tìm box..." />
+      <div class="tabs">
+        <button class="tab-btn active" data-filter="all" type="button">Tất cả</button>
+        <button class="tab-btn" data-filter="done" type="button">Đã nhận ảnh</button>
+        <button class="tab-btn" data-filter="pending" type="button">Chờ ảnh</button>
+      </div>
+      <button class="btn btn-outline btn-sm" id="refreshBtn" type="button">↻ Làm mới</button>
+      <button class="btn btn-danger btn-sm" id="clearAllBtn" type="button">🗑 Xóa tất cả</button>
+    </div>
+
+    <div class="selection-bar" id="selectionBar">
+      <div class="selection-bar-left">
+        <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none">
+          <input id="selectAllCheckbox" type="checkbox" style="width:17px;height:17px;accent-color:var(--primary);cursor:pointer" />
+          <span>Chọn tất cả box có ảnh</span>
+        </label>
+        <span id="selectedCountText" style="font-weight:500;color:var(--muted)">(Đã chọn 0)</span>
+      </div>
+      <div class="selection-bar-right">
+        <button class="btn btn-outline btn-sm" id="clearSelectionBtn" type="button" disabled>Bỏ chọn</button>
+        <button class="btn btn-primary btn-sm" id="downloadSelectedBtn" type="button" disabled>⬇ Tải ảnh đã chọn (0)</button>
+      </div>
+    </div>
+
+    <div id="adminGrid" class="admin-grid"></div>
+  </main>
+
+  <div id="modal" class="modal" onclick="closeModal()">
+    <div class="modal-content" onclick="event.stopPropagation()">
+      <img id="modalImg" src="" alt="" />
+      <div id="modalCaption" class="modal-caption"></div>
+      <div style="display:flex;gap:8px">
+        <a id="modalDownload" class="btn btn-success btn-sm" href="" download>⬇ Tải ảnh này</a>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()" type="button">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const adminKey = urlParams.get("key") || "";
+    const API_HEADERS = {
+      "ngrok-skip-browser-warning": "true",
+      ...(adminKey ? { "X-Admin-Key": adminKey } : {})
+    };
+
+    let allBoxes = [];
+    let currentFilter = "all";
+    let shareUrlValue = "";
+    const easterEggStates = {
+      muahehehe: false,
+      sigma_worf: false
+    };
+    const EASTER_EGG_UI = {
+      muahehehe: { btnId: "easterEggBtn", icon: "😈", label: "easter egg muahehehe" },
+      sigma_worf: { btnId: "sigmaWorfBtn", icon: "🐺", label: "sigma worf" }
+    };
+    const selectedBoxes = new Set();
+
+    function renderEasterEggButtons() {
+      for (const [id, ui] of Object.entries(EASTER_EGG_UI)) {
+        const btn = document.getElementById(ui.btnId);
+        if (!btn) continue;
+        const active = Boolean(easterEggStates[id]);
+        btn.classList.toggle("active", active);
+        btn.textContent = `${ui.icon} ${ui.label}: ${active ? "ĐANG BẬT" : "TẮT"}`;
+      }
+    }
+
+    async function toggleEasterEgg(eggId) {
+      const ui = EASTER_EGG_UI[eggId];
+      if (!ui) return;
+      const next = !easterEggStates[eggId];
+      const btn = document.getElementById(ui.btnId);
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/easter-egg", {
+          method: "POST",
+          headers: { ...API_HEADERS, "Content-Type": "application/json" },
+          body: JSON.stringify({ id: eggId, enabled: next })
+        });
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (data.easter_eggs) {
+          for (const key of Object.keys(EASTER_EGG_UI)) {
+            easterEggStates[key] = Boolean(data.easter_eggs[key]?.enabled);
+          }
+        } else {
+          easterEggStates[eggId] = Boolean(data.easter_egg?.enabled);
+        }
+        renderEasterEggButtons();
+        showToast(easterEggStates[eggId]
+          ? `${ui.icon} Đã BẬT ${ui.label}! Bên kia sẽ hiện popup ngay.`
+          : `Đã TẮT ${ui.label}`);
+      } catch {
+        showToast(`❌ Không bật/tắt được ${ui.label}`);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.remove("show"), 2800);
+    }
+
+    function openModal(url, filename) {
+      document.getElementById("modalImg").src = url;
+      document.getElementById("modalCaption").textContent = filename;
+      const dl = document.getElementById("modalDownload");
+      dl.href = `/uploads/${encodeURIComponent(filename)}?download=true`;
+      dl.download = filename;
+      document.getElementById("modal").classList.add("open");
+    }
+
+    function closeModal() {
+      document.getElementById("modal").classList.remove("open");
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[s]));
+    }
+
+    function formatTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (isNaN(d)) return iso;
+      return d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
+    function formatSize(bytes) {
+      if (!bytes) return "";
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+      return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+    }
+
+    function updateRangePreview() {
+      const prefix = document.getElementById("prefixInput").value;
+      const start = parseInt(document.getElementById("startInput").value, 10);
+      const end = parseInt(document.getElementById("endInput").value, 10);
+      const suffix = document.getElementById("suffixInput").value;
+      const pad = document.getElementById("padInput").checked;
+      const el = document.getElementById("rangePreview");
+      if (isNaN(start) || isNaN(end) || end < start) {
+        el.textContent = "Khoảng số chưa hợp lệ.";
+        return;
+      }
+      const w = pad ? String(end).length : 0;
+      const fmt = n => `${prefix}${w ? String(n).padStart(w, "0") : n}${suffix}`;
+      const count = end - start + 1;
+      el.textContent = count === 1
+        ? `Sẽ tạo 1 box: ${fmt(start)}`
+        : `Sẽ tạo ${count} box: ${fmt(start)}, ${fmt(start + 1)}, ... , ${fmt(end)}`;
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch("/api/status", { headers: API_HEADERS });
+        if (!res.ok) return;
+        const data = await res.json();
+        shareUrlValue = data.share_url;
+        document.getElementById("shareUrl").textContent = shareUrlValue;
+        document.getElementById("uploadsDir").textContent = data.uploads_dir;
+        document.getElementById("ngrokHint").style.display = data.ngrok_url ? "none" : "block";
+        if (data.easter_eggs) {
+          for (const key of Object.keys(EASTER_EGG_UI)) {
+            easterEggStates[key] = Boolean(data.easter_eggs[key]?.enabled);
+          }
+          renderEasterEggButtons();
+        }
+        if (adminKey) {
+          document.getElementById("zipBtn").href = `/api/download-zip?key=${encodeURIComponent(adminKey)}`;
+        }
+      } catch {}
+    }
+
+    async function loadBoxes() {
+      try {
+        const res = await fetch("/api/boxes", { headers: API_HEADERS });
+        if (!res.ok) return;
+        const data = await res.json();
+        allBoxes = data.boxes || [];
+        // Keep selection only for boxes that still exist and have a photo
+        const validWithPhoto = new Set(allBoxes.filter(b => b.filename).map(b => b.name));
+        for (const name of [...selectedBoxes]) {
+          if (!validWithPhoto.has(name)) selectedBoxes.delete(name);
+        }
+        const pct = data.total > 0 ? Math.round((data.uploaded / data.total) * 100) : 0;
+        document.getElementById("progressText").textContent =
+          `Đã nhận ${data.uploaded} / ${data.total} box (Còn thiếu ${data.pending})`;
+        document.getElementById("progressPercent").textContent = `${pct}%`;
+        document.getElementById("progressFill").style.width = `${pct}%`;
+        renderGrid();
+      } catch {}
+    }
+
+    function getFilteredBoxes() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      return allBoxes.filter(b => {
+        if (currentFilter === "done" && !b.filename) return false;
+        if (currentFilter === "pending" && b.filename) return false;
+        if (q && !b.name.toLowerCase().includes(q) && !(b.note || "").toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    function updateSelectionBar() {
+      const visibleWithPhoto = getFilteredBoxes().filter(b => b.filename);
+      const count = selectedBoxes.size;
+      const selectAllCb = document.getElementById("selectAllCheckbox");
+      const allVisibleSelected =
+        visibleWithPhoto.length > 0 && visibleWithPhoto.every(b => selectedBoxes.has(b.name));
+      const someVisibleSelected =
+        visibleWithPhoto.some(b => selectedBoxes.has(b.name));
+
+      selectAllCb.disabled = visibleWithPhoto.length === 0;
+      selectAllCb.checked = allVisibleSelected;
+      selectAllCb.indeterminate = !allVisibleSelected && someVisibleSelected;
+
+      document.getElementById("selectedCountText").textContent = `(Đã chọn ${count})`;
+      document.getElementById("clearSelectionBtn").disabled = count === 0;
+      const dlBtn = document.getElementById("downloadSelectedBtn");
+      dlBtn.disabled = count === 0;
+      dlBtn.textContent = count === 1 ? "⬇ Tải 1 ảnh đã chọn" : `⬇ Tải ảnh đã chọn (${count} • .ZIP)`;
+    }
+
+    function toggleSelectBox(name, checked) {
+      if (checked) {
+        selectedBoxes.add(name);
+      } else {
+        selectedBoxes.delete(name);
+      }
+      renderGrid();
+    }
+
+    async function downloadSelected() {
+      const names = [...selectedBoxes];
+      if (names.length === 0) return;
+
+      // Single image -> download directly without zipping
+      if (names.length === 1) {
+        const box = allBoxes.find(b => b.name === names[0] && b.filename);
+        if (!box) return;
+        const a = document.createElement("a");
+        a.href = `/uploads/${encodeURIComponent(box.filename)}?download=true`;
+        a.download = box.filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast(`⬇ Đang tải ${box.filename}`);
+        return;
+      }
+
+      const btn = document.getElementById("downloadSelectedBtn");
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang nén ZIP...";
+      try {
+        const res = await fetch("/api/download-zip", {
+          method: "POST",
+          headers: { ...API_HEADERS, "Content-Type": "application/json" },
+          body: JSON.stringify({ boxes: names })
+        });
+        if (!res.ok) {
+          let msg = "Không tải được ảnh đã chọn";
+          try { msg = (await res.json()).detail || msg; } catch {}
+          showToast(`❌ ${msg}`);
+          return;
+        }
+        const blob = await res.blob();
+        const cd = res.headers.get("Content-Disposition") || "";
+        const match = cd.match(/filename="([^"]+)"/);
+        const filename = match ? match[1] : "box_photos_selected.zip";
+
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast(`✅ Đã tải ${names.length} ảnh (${filename})`);
+      } catch (err) {
+        showToast("❌ Lỗi khi tải file ZIP");
+      } finally {
+        updateSelectionBar();
+      }
+    }
+
+    function renderGrid() {
+      const grid = document.getElementById("adminGrid");
+      const filtered = getFilteredBoxes();
+      updateSelectionBar();
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">${
+          allBoxes.length === 0
+            ? "Chưa có box nào. Hãy tạo loạt box (vd A1 → A10) ở phía trên!"
+            : "Không có box nào khớp bộ lọc."
+        }</div>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(b => {
+        const isDone = Boolean(b.filename);
+        const isSelected = isDone && selectedBoxes.has(b.name);
+        const safeName = escapeHtml(b.name);
+        const jsName = JSON.stringify(b.name);
+        return `
+          <div class="admin-box-card ${isDone ? "done" : ""} ${isSelected ? "selected" : ""}">
+            <div class="admin-thumb-wrap">
+              ${isDone
+                ? `<label class="box-select-label" onclick="event.stopPropagation()">
+                     <input type="checkbox" ${isSelected ? "checked" : ""} onchange='toggleSelectBox(${jsName}, this.checked)' />
+                     <span>Chọn</span>
+                   </label>
+                   <img src="${escapeHtml(b.image_url)}" alt="${safeName}" onclick='openModal(${JSON.stringify(b.image_url)}, ${JSON.stringify(b.filename)})' />`
+                : `<div class="admin-thumb-empty">⏳ Đang chờ bên kia gửi ảnh</div>`
+              }
+            </div>
+            <div class="admin-card-body">
+              <div class="box-title-row" style="justify-content:space-between">
+                <span class="box-name">${safeName}</span>
+                ${isDone
+                  ? `<span class="badge success">✓ ${escapeHtml(b.filename)}</span>`
+                  : `<span class="badge pending">Chờ ảnh</span>`
+                }
+              </div>
+              <div class="box-meta">
+                ${isDone ? `${formatSize(b.size)} • Nhận lúc ${formatTime(b.uploaded_at)}` : "Chưa có file"}
+              </div>
+              <div class="admin-card-actions">
+                ${isDone ? `<a class="btn btn-outline btn-sm" href="/uploads/${encodeURIComponent(b.filename)}?download=true" download="${escapeHtml(b.filename)}">⬇ Tải</a>` : ""}
+                ${isDone ? `<button class="btn btn-outline btn-sm" type="button" onclick='deletePhoto(${jsName})'>Xóa ảnh</button>` : ""}
+                <button class="btn btn-danger btn-sm" type="button" onclick='deleteBox(${jsName})'>Xóa box</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function deletePhoto(name) {
+      if (!confirm(`Xóa ảnh của box ${name}? (Vẫn giữ box trong list để bên kia gửi lại)`)) return;
+      const res = await fetch(`/api/boxes/${encodeURIComponent(name)}/photo`, {
+        method: "DELETE",
+        headers: API_HEADERS
+      });
+      if (res.ok) {
+        showToast(`Đã xóa ảnh của box ${name}`);
+        loadBoxes();
+      }
+    }
+
+    async function deleteBox(name) {
+      if (!confirm(`Xóa box ${name} và ảnh của nó (nếu có)?`)) return;
+      const res = await fetch(`/api/boxes/${encodeURIComponent(name)}`, {
+        method: "DELETE",
+        headers: API_HEADERS
+      });
+      if (res.ok) {
+        showToast(`Đã xóa box ${name}`);
+        loadBoxes();
+      }
+    }
+
+    document.getElementById("rangeForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        prefix: document.getElementById("prefixInput").value,
+        start: parseInt(document.getElementById("startInput").value, 10),
+        end: parseInt(document.getElementById("endInput").value, 10),
+        suffix: document.getElementById("suffixInput").value,
+        zero_pad: document.getElementById("padInput").checked
+      };
+      const res = await fetch("/api/boxes/batch-range", {
+        method: "POST",
+        headers: { ...API_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`❌ ${data.detail || "Lỗi tạo box"}`);
+        return;
+      }
+      showToast(`✅ Đã tạo ${data.total_created} box${data.skipped.length ? ` (bỏ qua ${data.skipped.length} trùng)` : ""}`);
+      loadBoxes();
+    });
+
+    document.getElementById("listForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const raw = document.getElementById("manualInput").value;
+      const names = raw.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+      if (!names.length) {
+        showToast("Hãy nhập ít nhất 1 tên box");
+        return;
+      }
+      const res = await fetch("/api/boxes/batch-list", {
+        method: "POST",
+        headers: { ...API_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ names })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`❌ ${data.detail || "Lỗi tạo box"}`);
+        return;
+      }
+      document.getElementById("manualInput").value = "";
+      showToast(`✅ Đã thêm ${data.total_created} box`);
+      loadBoxes();
+    });
+
+    document.getElementById("clearAllBtn").addEventListener("click", async () => {
+      if (!confirm("Xóa TẤT CẢ box và toàn bộ ảnh trong thư mục uploads/?")) return;
+      const res = await fetch("/api/boxes", { method: "DELETE", headers: API_HEADERS });
+      if (res.ok) {
+        showToast("Đã xóa toàn bộ danh sách và ảnh");
+        loadBoxes();
+      }
+    });
+
+    document.getElementById("copyShareBtn").addEventListener("click", async () => {
+      if (!shareUrlValue) return;
+      try {
+        await navigator.clipboard.writeText(shareUrlValue);
+        showToast("✅ Đã copy link gửi cho bên kia!");
+      } catch {
+        prompt("Copy link này gửi cho bên kia:", shareUrlValue);
+      }
+    });
+
+    document.getElementById("selectAllCheckbox").addEventListener("change", (e) => {
+      const visibleWithPhoto = getFilteredBoxes().filter(b => b.filename);
+      if (e.target.checked) {
+        visibleWithPhoto.forEach(b => selectedBoxes.add(b.name));
+      } else {
+        visibleWithPhoto.forEach(b => selectedBoxes.delete(b.name));
+      }
+      renderGrid();
+    });
+
+    document.getElementById("clearSelectionBtn").addEventListener("click", () => {
+      selectedBoxes.clear();
+      renderGrid();
+    });
+
+    document.getElementById("downloadSelectedBtn").addEventListener("click", downloadSelected);
+    document.getElementById("easterEggBtn").addEventListener("click", () => toggleEasterEgg("muahehehe"));
+    document.getElementById("sigmaWorfBtn").addEventListener("click", () => toggleEasterEgg("sigma_worf"));
+
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      loadStatus();
+      loadBoxes();
+      showToast("Đã làm mới");
+    });
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentFilter = btn.dataset.filter;
+        renderGrid();
+      });
+    });
+
+    ["prefixInput", "startInput", "endInput", "suffixInput", "padInput"].forEach(id => {
+      document.getElementById(id).addEventListener("input", updateRangePreview);
+      document.getElementById(id).addEventListener("change", updateRangePreview);
+    });
+    document.getElementById("searchInput").addEventListener("input", renderGrid);
+
+    updateRangePreview();
+    loadStatus();
+    loadBoxes();
+    setInterval(() => {
+      if (!document.hidden) {
+        loadBoxes();
+        loadStatus();
+      }
+    }, 3000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>Gửi ảnh theo Box</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner narrow">
+      <div class="brand">
+        <h1>📦 Gửi ảnh theo Box</h1>
+      </div>
+      <button class="btn btn-outline btn-sm" id="refreshBtn" type="button">↻ Làm mới</button>
+    </div>
+  </header>
+
+  <main class="container narrow">
+    <section class="card">
+      <div class="progress-meta">
+        <strong id="progressText">Đang tải danh sách box...</strong>
+        <span id="progressPercent">0%</span>
+      </div>
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div style="margin-top:8px;font-size:13px;color:var(--muted)">
+        Chọn đúng tên box rồi bấm <b>Chụp / Chọn ảnh</b>. Ảnh sẽ tự động đổi tên theo tên box (gửi lại sẽ ghi đè ảnh cũ).
+      </div>
+    </section>
+
+    <div class="toolbar">
+      <input id="searchInput" class="search-input" type="search" placeholder="Tìm nhanh tên box (vd: A1, A5)..." />
+      <div class="tabs" role="tablist">
+        <button class="tab-btn active" data-filter="all" type="button">Tất cả</button>
+        <button class="tab-btn" data-filter="pending" type="button">Chưa gửi</button>
+        <button class="tab-btn" data-filter="done" type="button">Đã gửi</button>
+      </div>
+    </div>
+
+    <div id="boxList" class="box-list"></div>
+  </main>
+
+  <!-- Hidden file inputs: one for gallery/camera chooser, one direct camera -->
+  <input id="filePicker" type="file" accept="image/*" style="display:none" />
+  <input id="cameraPicker" type="file" accept="image/*" capture="environment" style="display:none" />
+
+  <div id="modal" class="modal" onclick="closeModal()">
+    <div class="modal-content" onclick="event.stopPropagation()">
+      <img id="modalImg" src="" alt="" />
+      <div id="modalCaption" class="modal-caption"></div>
+      <button class="btn btn-outline btn-sm" onclick="closeModal()" type="button">Đóng</button>
+    </div>
+  </div>
+
+  <div id="eggModal" class="modal" onclick="closeEggModal()">
+    <div class="egg-card" onclick="event.stopPropagation()">
+      <img id="eggImg" src="/static/easter-egg.jpg" alt="Easter egg" />
+      <div id="eggMessage" class="egg-message">box cuối gòi, các con vợ tuyệt với lắm hehe - sent by SCSL</div>
+      <button class="btn btn-primary" onclick="closeEggModal()" type="button" style="width:100%">Đóng lại hehe</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const API_HEADERS = { "ngrok-skip-browser-warning": "true" };
+    let allBoxes = [];
+    let currentFilter = "all";
+    let activeBoxName = null;
+    const uploadingBoxes = new Map(); // boxName -> percent text
+
+    const boxListEl = document.getElementById("boxList");
+    const searchInput = document.getElementById("searchInput");
+    const filePicker = document.getElementById("filePicker");
+    const cameraPicker = document.getElementById("cameraPicker");
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.remove("show"), 2800);
+    }
+
+    function openModal(url, caption) {
+      document.getElementById("modalImg").src = url;
+      document.getElementById("modalCaption").textContent = caption;
+      document.getElementById("modal").classList.add("open");
+    }
+
+    function closeModal() {
+      document.getElementById("modal").classList.remove("open");
+    }
+
+    function loadSeenEggVersions() {
+      try {
+        return JSON.parse(sessionStorage.getItem("seenEggVersions") || "{}");
+      } catch {
+        return {};
+      }
+    }
+
+    const seenEggVersions = loadSeenEggVersions();
+    const eggQueue = [];
+    let eggModalOpen = false;
+
+    function showNextEgg() {
+      if (eggModalOpen || eggQueue.length === 0) return;
+      const egg = eggQueue.shift();
+      eggModalOpen = true;
+      document.getElementById("eggImg").src = egg.image_url;
+      document.getElementById("eggMessage").textContent = egg.message;
+      document.getElementById("eggModal").classList.add("open");
+    }
+
+    function handleEasterEggs(data) {
+      const eggs = data.easter_eggs
+        ? Object.values(data.easter_eggs)
+        : (data.easter_egg ? [data.easter_egg] : []);
+      for (const egg of eggs) {
+        if (!egg || !egg.enabled || !egg.version) continue;
+        const id = egg.id || "muahehehe";
+        const seen = Number(seenEggVersions[id] || 0);
+        if (egg.version <= seen) continue;
+        seenEggVersions[id] = egg.version;
+        sessionStorage.setItem("seenEggVersions", JSON.stringify(seenEggVersions));
+        eggQueue.push(egg);
+      }
+      showNextEgg();
+    }
+
+    function closeEggModal() {
+      document.getElementById("eggModal").classList.remove("open");
+      eggModalOpen = false;
+      if (eggQueue.length > 0) {
+        setTimeout(showNextEgg, 180);
+      }
+    }
+
+    function formatTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (isNaN(d)) return iso;
+      return d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) +
+        " " + d.toLocaleDateString("vi-VN");
+    }
+
+    function formatSize(bytes) {
+      if (!bytes) return "";
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+      return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[s]));
+    }
+
+    async function loadBoxes() {
+      try {
+        const res = await fetch("/api/boxes", { headers: API_HEADERS });
+        if (!res.ok) throw new Error("Không tải được danh sách");
+        const data = await res.json();
+        allBoxes = data.boxes || [];
+        updateProgress(data.uploaded, data.total);
+        renderList();
+        handleEasterEggs(data);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function updateProgress(uploaded, total) {
+      const pct = total > 0 ? Math.round((uploaded / total) * 100) : 0;
+      document.getElementById("progressText").textContent =
+        total > 0 ? `Đã gửi ${uploaded} / ${total} box` : "Chưa có box nào trong danh sách";
+      document.getElementById("progressPercent").textContent = `${pct}%`;
+      document.getElementById("progressFill").style.width = `${pct}%`;
+    }
+
+    function renderList() {
+      const q = searchInput.value.trim().toLowerCase();
+      const filtered = allBoxes.filter(b => {
+        if (currentFilter === "pending" && b.filename) return false;
+        if (currentFilter === "done" && !b.filename) return false;
+        if (q && !b.name.toLowerCase().includes(q) && !(b.note || "").toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        boxListEl.innerHTML = `<div class="empty-state">${
+          allBoxes.length === 0
+            ? "Chủ nhà chưa tạo danh sách box. Bấm <b>Làm mới</b> sau vài giây nhé!"
+            : "Không có box nào khớp bộ lọc."
+        }</div>`;
+        return;
+      }
+
+      boxListEl.innerHTML = filtered.map(b => {
+        const isDone = Boolean(b.filename);
+        const uploadingMsg = uploadingBoxes.get(b.name);
+        const safeName = escapeHtml(b.name);
+        const jsName = JSON.stringify(b.name);
+
+        const thumbHtml = isDone
+          ? `<img class="box-thumb" src="${escapeHtml(b.image_url)}" alt="${safeName}" onclick='openModal(${JSON.stringify(b.image_url)}, ${JSON.stringify(b.filename)})' />`
+          : `<div class="box-thumb-placeholder">📷</div>`;
+
+        const statusBadge = isDone
+          ? `<span class="badge success">✓ Đã gửi</span>`
+          : `<span class="badge pending">Chưa có ảnh</span>`;
+
+        const metaHtml = isDone
+          ? `<div class="box-meta">File: <b>${escapeHtml(b.filename)}</b> • ${formatSize(b.size)} • ${formatTime(b.uploaded_at)}</div>`
+          : `<div class="box-meta">Chưa có ảnh nào cho box này</div>`;
+
+        const noteHtml = b.note ? `<div class="box-note">📝 ${escapeHtml(b.note)}</div>` : "";
+        const progressHtml = uploadingMsg ? `<div class="upload-progress">⏳ ${escapeHtml(uploadingMsg)}</div>` : "";
+
+        return `
+          <div class="box-card ${isDone ? "done" : ""}">
+            ${thumbHtml}
+            <div class="box-info">
+              <div class="box-title-row">
+                <span class="box-name">${safeName}</span>
+                ${statusBadge}
+              </div>
+              ${noteHtml}
+              ${metaHtml}
+              ${progressHtml}
+            </div>
+            <div class="box-actions">
+              <button class="btn ${isDone ? "btn-outline" : "btn-primary"}" type="button"
+                ${uploadingMsg ? "disabled" : ""}
+                onclick='pickPhoto(${jsName}, true)'>
+                📷 ${isDone ? "Chụp lại" : "Chụp ảnh"}
+              </button>
+              <button class="btn btn-outline btn-sm" type="button"
+                ${uploadingMsg ? "disabled" : ""}
+                onclick='pickPhoto(${jsName}, false)'>
+                🖼️ ${isDone ? "Chọn ảnh khác" : "Chọn từ máy"}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function pickPhoto(boxName, useCamera) {
+      activeBoxName = boxName;
+      const input = useCamera ? cameraPicker : filePicker;
+      input.value = "";
+      input.click();
+    }
+
+    function uploadFile(boxName, file) {
+      if (!file) return;
+      const formData = new FormData();
+      formData.append("file", file);
+
+      uploadingBoxes.set(boxName, "Đang tải lên 0%...");
+      renderList();
+
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `/api/boxes/${encodeURIComponent(boxName)}/upload`);
+      xhr.setRequestHeader("ngrok-skip-browser-warning", "true");
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          const pct = Math.round((ev.loaded / ev.total) * 100);
+          uploadingBoxes.set(boxName, `Đang tải lên ${pct}%...`);
+          renderList();
+        }
+      };
+
+      xhr.onload = async () => {
+        uploadingBoxes.delete(boxName);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            const data = JSON.parse(xhr.responseText);
+            showToast(`✅ Đã lưu thành ${data.filename}`);
+          } catch {
+            showToast(`✅ Đã gửi ảnh cho box ${boxName}`);
+          }
+          await loadBoxes();
+        } else {
+          let errMsg = "Tải ảnh thất bại";
+          try {
+            errMsg = JSON.parse(xhr.responseText).detail || errMsg;
+          } catch {}
+          showToast(`❌ ${errMsg}`);
+          renderList();
+        }
+      };
+
+      xhr.onerror = () => {
+        uploadingBoxes.delete(boxName);
+        showToast("❌ Lỗi mạng khi gửi ảnh, vui lòng thử lại!");
+        renderList();
+      };
+
+      xhr.send(formData);
+    }
+
+    filePicker.addEventListener("change", (e) => {
+      if (activeBoxName && e.target.files[0]) {
+        uploadFile(activeBoxName, e.target.files[0]);
+      }
+    });
+
+    cameraPicker.addEventListener("change", (e) => {
+      if (activeBoxName && e.target.files[0]) {
+        uploadFile(activeBoxName, e.target.files[0]);
+      }
+    });
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentFilter = btn.dataset.filter;
+        renderList();
+      });
+    });
+
+    searchInput.addEventListener("input", renderList);
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      loadBoxes();
+      showToast("Đã cập nhật danh sách");
+    });
+
+    loadBoxes();
+    setInterval(() => {
+      if (uploadingBoxes.size === 0 && !document.hidden) {
+        loadBoxes();
+      }
+    }, 3000);
+  </script>
+</body>
+</html>
