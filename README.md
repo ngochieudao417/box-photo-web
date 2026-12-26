@@ -9,7 +9,7 @@ Web app nhẹ để tạo danh sách box (vd `A1..A10`) ở trang Admin và chia
   - Theo dõi tiến độ real-time (auto-refresh mỗi 3s), phóng to xem ảnh, xóa ảnh/xóa box.
   - Tick chọn từng box (hoặc chọn tất cả box có ảnh) để tải ảnh đã chọn (1 ảnh tải thẳng, ≥2 ảnh nén `.zip`) hoặc tải toàn bộ `.zip`.
   - Bảo vệ Admin: truy cập từ `localhost` vào thẳng; từ internet (qua ngrok) yêu cầu `admin_key` (`?key=...` hoặc header `X-Admin-Key`).
-  - Nút bật/tắt Easter Eggs (`easter egg muahehehe`, `sigma worf`) để bắn popup sang trang gửi ảnh.
+  - Nút bật/tắt Easter Eggs: `easter egg muahehehe` (chờ bên kia upload xong ảnh box cuối cùng sẽ tự bật popup) và `sigma worf` (bật popup ngay).
 - **Trang Gửi ảnh (`/`)**:
   - Thiết kế mobile-first, tìm nhanh tên box, lọc `Tất cả / Chưa gửi / Đã gửi`.
   - Hỗ trợ chụp trực tiếp bằng camera hoặc chọn từ thư viện, có thanh tiến độ upload.

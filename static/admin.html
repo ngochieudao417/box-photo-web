@@ -153,8 +153,20 @@
       sigma_worf: false
     };
     const EASTER_EGG_UI = {
-      muahehehe: { btnId: "easterEggBtn", icon: "😈", label: "easter egg muahehehe" },
-      sigma_worf: { btnId: "sigmaWorfBtn", icon: "🐺", label: "sigma worf" }
+      muahehehe: {
+        btnId: "easterEggBtn",
+        icon: "😈",
+        label: "easter egg muahehehe",
+        onSuffix: "BẬT (chờ box cuối)",
+        onToast: "😈 Đã BẬT easter egg muahehehe! Sẽ tự hiện khi bên kia up ảnh box cuối cùng."
+      },
+      sigma_worf: {
+        btnId: "sigmaWorfBtn",
+        icon: "🐺",
+        label: "sigma worf",
+        onSuffix: "ĐANG BẬT",
+        onToast: "🐺 Đã BẬT sigma worf! Bên kia sẽ hiện popup ngay."
+      }
     };
     const selectedBoxes = new Set();
 
@@ -164,7 +176,7 @@
         if (!btn) continue;
         const active = Boolean(easterEggStates[id]);
         btn.classList.toggle("active", active);
-        btn.textContent = `${ui.icon} ${ui.label}: ${active ? "ĐANG BẬT" : "TẮT"}`;
+        btn.textContent = `${ui.icon} ${ui.label}: ${active ? ui.onSuffix : "TẮT"}`;
       }
     }
 
@@ -190,9 +202,7 @@
           easterEggStates[eggId] = Boolean(data.easter_egg?.enabled);
         }
         renderEasterEggButtons();
-        showToast(easterEggStates[eggId]
-          ? `${ui.icon} Đã BẬT ${ui.label}! Bên kia sẽ hiện popup ngay.`
-          : `Đã TẮT ${ui.label}`);
+        showToast(easterEggStates[eggId] ? ui.onToast : `Đã TẮT ${ui.label}`);
       } catch {
         showToast(`❌ Không bật/tắt được ${ui.label}`);
       } finally {

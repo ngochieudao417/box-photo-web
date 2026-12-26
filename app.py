@@ -81,6 +81,7 @@ EASTER_EGGS: dict[str, dict[str, str]] = {
         "id": "muahehehe",
         "label": "easter egg muahehehe",
         "icon": "😈",
+        "trigger": "on_last_upload",
         "image_url": "/static/easter-egg.jpg",
         "message": "box cuối gòi, các con vợ tuyệt với lắm hehe - sent by SCSL",
     },
@@ -88,6 +89,7 @@ EASTER_EGGS: dict[str, dict[str, str]] = {
         "id": "sigma_worf",
         "label": "sigma worf",
         "icon": "🐺",
+        "trigger": "instant",
         "image_url": "/static/sigma-worf.jpg",
         "message": "sigma worf",
     },
@@ -103,16 +105,20 @@ def get_easter_eggs_state() -> dict[str, dict[str, Any]]:
         result: dict[str, dict[str, Any]] = {}
         for egg_id, meta in EASTER_EGGS.items():
             entry = saved.get(egg_id) if isinstance(saved.get(egg_id), dict) else {}
-            # Backward compatibility with legacy single easter egg keys
             if egg_id == "muahehehe" and not entry and "easter_egg_enabled" in cfg:
                 enabled = bool(cfg.get("easter_egg_enabled", False))
                 version = int(cfg.get("easter_egg_version", 0))
+                fired = False
             else:
                 enabled = bool(entry.get("enabled", False))
                 version = int(entry.get("version", 0))
+                fired = bool(entry.get("fired", False))
+            active = enabled if meta.get("trigger") == "instant" else (enabled and fired)
             result[egg_id] = {
                 **meta,
                 "enabled": enabled,
+                "fired": fired,
+                "active": active,
                 "version": version,
             }
         return result
@@ -121,6 +127,7 @@ def get_easter_eggs_state() -> dict[str, dict[str, Any]]:
 def set_easter_egg_state(egg_id: str, enabled: bool) -> dict[str, Any]:
     if egg_id not in EASTER_EGGS:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy easter egg '{egg_id}'.")
+    meta = EASTER_EGGS[egg_id]
     with STATE_LOCK:
         cfg = _load_config_unlocked()
         saved = cfg.get("easter_eggs")
@@ -129,19 +136,76 @@ def set_easter_egg_state(egg_id: str, enabled: bool) -> dict[str, Any]:
         entry = saved.get(egg_id) if isinstance(saved.get(egg_id), dict) else {}
         prev = bool(entry.get("enabled", False))
         version = int(entry.get("version", 0))
-        if enabled and not prev:
+        is_instant = meta.get("trigger") == "instant"
+        if enabled and not prev and is_instant:
             version += 1
-        saved[egg_id] = {"enabled": bool(enabled), "version": version}
+        fired = False
+        saved[egg_id] = {"enabled": bool(enabled), "version": version, "fired": fired}
         cfg["easter_eggs"] = saved
         if egg_id == "muahehehe":
             cfg["easter_egg_enabled"] = bool(enabled)
             cfg["easter_egg_version"] = version
         _save_config_unlocked(cfg)
+        active = bool(enabled) if is_instant else False
         return {
-            **EASTER_EGGS[egg_id],
+            **meta,
             "enabled": bool(enabled),
+            "fired": fired,
+            "active": active,
             "version": version,
         }
+
+
+def reset_on_last_upload_fired_unlocked() -> None:
+    """Re-arm on_last_upload eggs whenever new boxes are added."""
+    cfg = _load_config_unlocked()
+    saved = cfg.get("easter_eggs")
+    if not isinstance(saved, dict):
+        return
+    changed = False
+    for egg_id, meta in EASTER_EGGS.items():
+        if meta.get("trigger") == "on_last_upload" and isinstance(saved.get(egg_id), dict):
+            if saved[egg_id].get("fired"):
+                saved[egg_id]["fired"] = False
+                changed = True
+    if changed:
+        cfg["easter_eggs"] = saved
+        _save_config_unlocked(cfg)
+
+
+def trigger_on_last_upload_eggs_unlocked() -> list[dict[str, Any]]:
+    """Bump version and mark fired for enabled on_last_upload eggs."""
+    cfg = _load_config_unlocked()
+    saved = cfg.get("easter_eggs")
+    if not isinstance(saved, dict):
+        saved = {}
+    triggered: list[dict[str, Any]] = []
+    changed = False
+
+    for egg_id, meta in EASTER_EGGS.items():
+        if meta.get("trigger") != "on_last_upload":
+            continue
+        entry = saved.get(egg_id) if isinstance(saved.get(egg_id), dict) else {}
+        if egg_id == "muahehehe" and not entry and "easter_egg_enabled" in cfg:
+            enabled = bool(cfg.get("easter_egg_enabled", False))
+            version = int(cfg.get("easter_egg_version", 0))
+        else:
+            enabled = bool(entry.get("enabled", False))
+            version = int(entry.get("version", 0))
+        if not enabled:
+            continue
+        version += 1
+        saved[egg_id] = {"enabled": True, "version": version, "fired": True}
+        if egg_id == "muahehehe":
+            cfg["easter_egg_enabled"] = True
+            cfg["easter_egg_version"] = version
+        changed = True
+        triggered.append({**meta, "enabled": True, "fired": True, "active": True, "version": version})
+
+    if changed:
+        cfg["easter_eggs"] = saved
+        _save_config_unlocked(cfg)
+    return triggered
 
 
 ADMIN_KEY = load_or_create_admin_key()
@@ -442,6 +506,8 @@ def _add_boxes(raw_names: list[str]) -> dict[str, Any]:
             created.append(name)
 
         _save_boxes_unlocked(boxes)
+        if created:
+            reset_on_last_upload_fired_unlocked()
 
     return {"created": created, "skipped": skipped, "total_created": len(created)}
 
@@ -504,12 +570,16 @@ async def upload_box_photo(box_name: str, file: UploadFile = File(...)) -> dict[
     now_iso = datetime.now().isoformat(timespec="seconds")
     now_ts = int(time.time() * 1000)
 
+    triggered_eggs: list[dict[str, Any]] = []
     with STATE_LOCK:
         boxes = _load_boxes_unlocked()
+        _sync_box_file_status(boxes)
         target = next((b for b in boxes if b["name"] == clean), None)
         if not target:
             tmp_path.unlink(missing_ok=True)
             raise HTTPException(status_code=404, detail="Box đã bị xóa khỏi danh sách.")
+
+        was_all_done = len(boxes) > 0 and all(bool(b.get("filename")) for b in boxes)
 
         remove_existing_box_files(clean, target.get("filename"))
         final_path = UPLOADS_DIR / target_filename
@@ -521,6 +591,10 @@ async def upload_box_photo(box_name: str, file: UploadFile = File(...)) -> dict[
         target["updated_ts"] = now_ts
         _save_boxes_unlocked(boxes)
 
+        is_all_done = len(boxes) > 0 and all(bool(b.get("filename")) for b in boxes)
+        if is_all_done and not was_all_done:
+            triggered_eggs = trigger_on_last_upload_eggs_unlocked()
+
     return {
         "ok": True,
         "name": clean,
@@ -528,6 +602,7 @@ async def upload_box_photo(box_name: str, file: UploadFile = File(...)) -> dict[
         "size": total_bytes,
         "uploaded_at": now_iso,
         "image_url": f"/uploads/{target_filename}?v={now_ts}",
+        "triggered_easter_eggs": triggered_eggs,
     }
 
 

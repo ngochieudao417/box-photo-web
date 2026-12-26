@@ -116,11 +116,13 @@
     }
 
     function handleEasterEggs(data) {
-      const eggs = data.easter_eggs
-        ? Object.values(data.easter_eggs)
-        : (data.easter_egg ? [data.easter_egg] : []);
+      const eggs = Array.isArray(data.easter_eggs)
+        ? data.easter_eggs
+        : (data.easter_eggs ? Object.values(data.easter_eggs) : (data.easter_egg ? [data.easter_egg] : []));
       for (const egg of eggs) {
-        if (!egg || !egg.enabled || !egg.version) continue;
+        if (!egg || !egg.version) continue;
+        const isActive = egg.active !== undefined ? Boolean(egg.active) : Boolean(egg.enabled);
+        if (!isActive) continue;
         const id = egg.id || "muahehehe";
         const seen = Number(seenEggVersions[id] || 0);
         if (egg.version <= seen) continue;
@@ -283,6 +285,9 @@
           try {
             const data = JSON.parse(xhr.responseText);
             showToast(`✅ Đã lưu thành ${data.filename}`);
+            if (Array.isArray(data.triggered_easter_eggs) && data.triggered_easter_eggs.length > 0) {
+              handleEasterEggs({ easter_eggs: data.triggered_easter_eggs });
+            }
           } catch {
             showToast(`✅ Đã gửi ảnh cho box ${boxName}`);
           }
